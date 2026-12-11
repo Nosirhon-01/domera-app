@@ -38,13 +38,38 @@ describe('Auth (e2e)', () => {
       expect(res.body.success).toBe(false);
     });
 
-    it('refuses phone numbers (they must go through /auth/register/request-code)', async () => {
-      await http().post('/api/auth/register').send({ name: 'A', phone: '+998901112233', password: PASSWORD }).expect(400);
-      await http()
-        .post('/api/auth/register')
-        .send({ name: 'A', email: 'a@test.uz', phone: '+998901112233', password: PASSWORD })
-        .expect(400);
+    it('registers with phone + own password, then logs in with them', async () => {
+      const res = await http().post('/api/auth/register').send({ phone: '90 111-22-33', password: PASSWORD }).expect(201);
+      expect(res.body.data.user).toMatchObject({ phone: '+998901112233', name: null, role: Role.USER });
+      expect(JSON.stringify(res.body)).not.toContain('password');
+
+      const login = (phone: string, password: string) => http().post('/api/auth/login').send({ phone, password });
+      const session = (await login('+998901112233', PASSWORD).expect(200)).body.data;
+      await login('901112233', PASSWORD).expect(200);
+      await login('+998901112233', 'Wrong123!').expect(401);
+      await http().patch('/api/auth/me').set(bearer(session.accessToken)).send({ name: 'Ali' }).expect(200);
+
+      // Nobody can take over a registered number
+      await http().post('/api/auth/register').send({ phone: '+998901112233', password: 'Other123!' }).expect(409);
+      await login('+998901112233', PASSWORD).expect(200);
+    });
+
+    it('an account without a password can be neither claimed nor entered', async () => {
+      await prisma.user.create({ data: { phone: '+998901112233' } });
+      await http().post('/api/auth/register').send({ phone: '+998901112233', password: PASSWORD }).expect(409);
+      await http().post('/api/auth/login').send({ phone: '+998901112233', password: PASSWORD }).expect(401);
+    });
+
+    it('rejects bad phones and passwords', async () => {
+      for (const phone of ['xato', '+99890', '+9989011122334']) {
+        await http().post('/api/auth/register').send({ phone, password: PASSWORD }).expect(400);
+      }
+      await http().post('/api/auth/register').send({ phone: '+998901112233', password: '12345' }).expect(400);
       expect(await prisma.user.count()).toBe(0);
+    });
+
+    it('OTP endpoints are gone', async () => {
+      await http().post('/api/auth/otp/send').send({ phone: '+998901112233' }).expect(404);
     });
 
     it('does not allow choosing a role at registration (privilege escalation)', async () => {
@@ -55,7 +80,7 @@ describe('Auth (e2e)', () => {
       expect(await prisma.user.count()).toBe(0);
     });
 
-    it('requires an email', async () => {
+    it('requires a phone or an email', async () => {
       await http().post('/api/auth/register').send({ name: 'A', password: PASSWORD }).expect(400);
     });
   });

@@ -6,10 +6,6 @@ import { AuthService } from './auth.service';
 import { AuthController } from './auth.controller';
 import { UsersModule } from '../users/users.module';
 import { JwtStrategy } from './strategies/jwt.strategy';
-import { RegistrationService } from './registration/registration.service';
-import { SmsService } from './sms/sms.service';
-import { OtpChallengeService } from './otp/otp-challenge.service';
-import { OtpLoginService } from './otp/otp-login.service';
 import { ReviewAccountService } from './review-account.service';
 
 @Module({
@@ -28,7 +24,7 @@ import { ReviewAccountService } from './review-account.service';
     }),
   ],
   controllers: [AuthController],
-  providers: [AuthService, JwtStrategy, RegistrationService, SmsService, OtpChallengeService, OtpLoginService, ReviewAccountService],
+  providers: [AuthService, JwtStrategy, ReviewAccountService],
   exports: [AuthService],
 })
 export class AuthModule {}

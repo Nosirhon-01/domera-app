@@ -9,17 +9,11 @@ import { normalizePhone } from '../common/utils/phone';
  * Keeps the App Store / Google Play review account in sync with .env on every start:
  *   REVIEW_EMAIL + REVIEW_PASSWORD  → login with POST /auth/login
  *   REVIEW_PHONE + REVIEW_PASSWORD   → login with POST /auth/login (phone + password)
- *   REVIEW_PHONE + REVIEW_CODE       → app sign-in (/auth/otp/send + verify) with a fixed code, no SMS is sent
  * Role is always USER. An ADMIN/MANAGER account is never touched.
- * Runs when REVIEW_PASSWORD is set, or when REVIEW_PHONE + REVIEW_CODE are set.
+ * Runs when REVIEW_PASSWORD is set.
  */
 /** Roles the review number may have before it is set to USER. */
 export const REVIEW_ROLES: Role[] = [Role.USER, Role.AGENT];
-
-/** REVIEW_CODE; REVIEW_OTP_CODE is its older name. */
-export function reviewCode(config: ConfigService): string | undefined {
-  return config.get<string>('REVIEW_CODE')?.trim() || config.get<string>('REVIEW_OTP_CODE')?.trim();
-}
 
 export function reviewName(config: ConfigService): string {
   return config.get<string>('REVIEW_NAME')?.trim() || 'App Review';
@@ -47,12 +41,11 @@ export class ReviewAccountService implements OnApplicationBootstrap {
     const password = this.config.get<string>('REVIEW_PASSWORD') || null;
     const email = this.config.get<string>('REVIEW_EMAIL')?.toLowerCase().trim() || null;
     const phone = normalizePhone(this.config.get<string>('REVIEW_PHONE'));
-    const otpCode = reviewCode(this.config);
     if (!email && !phone) return;
-    if (!password && !(phone && otpCode)) return;
+    if (!password) return;
     const role = Role.USER;
 
-    if (password && password.length < 8) {
+    if (password.length < 8) {
       this.logger.warn('REVIEW_PASSWORD is shorter than 8 characters');
     }
 
@@ -72,7 +65,7 @@ export class ReviewAccountService implements OnApplicationBootstrap {
     if (existing) {
       const data: { name?: string; password?: string; isActive?: boolean; role?: Role } = {};
       if (!existing.name?.trim()) data.name = reviewName(this.config);
-      if (password && !(await bcrypt.compare(password, existing.password ?? ''))) data.password = await bcrypt.hash(password, 10);
+      if (!(await bcrypt.compare(password, existing.password ?? ''))) data.password = await bcrypt.hash(password, 10);
       if (!existing.isActive) data.isActive = true;
       if (existing.role !== role) data.role = role;
       if (Object.keys(data).length) await this.prisma.user.update({ where: { id: existing.id }, data });
@@ -85,8 +78,7 @@ export class ReviewAccountService implements OnApplicationBootstrap {
         name: reviewName(this.config),
         email,
         phone,
-        // Without REVIEW_PASSWORD the reviewer signs in with the fixed code only
-        password: password ? await bcrypt.hash(password, 10) : null,
+        password: await bcrypt.hash(password, 10),
         role,
         isActive: true,
       },

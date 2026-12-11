@@ -24,44 +24,6 @@ export class AuthSessionResponseDto {
   refreshToken: string;
 }
 
-export class RegisterCodeResponseDto {
-  @ApiProperty({ example: 'Verification code sent by SMS' }) message: string;
-  @ApiProperty({ example: '+998901234567', description: 'Normalized phone number' }) phone: string;
-  @ApiProperty({ example: 300, description: 'Seconds the code stays valid' }) expiresIn: number;
-  @ApiProperty({ example: 60, description: 'Seconds before another code can be requested' }) retryAfter: number;
-  @ApiProperty({
-    enum: ['sms', 'test', 'none'],
-    example: 'sms',
-    description:
-      'sms = code sent by SMS (SMS_MODE=live); test = only the Eskiz test text was sent, it does NOT contain the code ' +
-      '(dev only, use devCode); none = no SMS (dev only, use devCode)',
-  })
-  delivery: 'sms' | 'test' | 'none';
-  @ApiPropertyOptional({
-    example: '482915',
-    description: 'The code itself. Present ONLY when OTP_DEV_MODE=true and NODE_ENV is not production',
-  })
-  devCode?: string;
-}
-
-export class OtpVerifyResponseDto extends AuthSessionResponseDto {
-  @ApiProperty({ example: true, description: 'true if this phone had no account and a USER account was just created' })
-  isNewUser: boolean;
-  @ApiProperty({
-    example: true,
-    description: 'true if the account has no real name yet: show the name screen, then PATCH /auth/me { name }',
-  })
-  needsName: boolean;
-}
-
-export class RegisterVerifyResponseDto {
-  @ApiProperty({ example: 'Phone number verified' }) message: string;
-  @ApiProperty({ example: '+998901234567' }) phone: string;
-  @ApiProperty({ example: 'q2Jx...43 chars', description: 'One-time token for POST /auth/register/complete' })
-  verificationToken: string;
-  @ApiProperty({ example: 600, description: 'Seconds the verification token stays valid' }) expiresIn: number;
-}
-
 export class ProfileUpdateResponseDto {
   @ApiProperty({ example: 'Profile updated successfully' }) message: string;
   @ApiProperty({ type: UserResponseDto }) user: UserResponseDto;

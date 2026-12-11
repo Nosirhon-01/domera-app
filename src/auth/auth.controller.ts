@@ -4,10 +4,7 @@ import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { ApiEnvelope, ApiErrors } from '../common/swagger/api-responses';
 import {
   AuthSessionResponseDto,
-  OtpVerifyResponseDto,
   ProfileUpdateResponseDto,
-  RegisterCodeResponseDto,
-  RegisterVerifyResponseDto,
   UserResponseDto,
 } from './dto/auth-responses.dto';
 import { AuthService } from './auth.service';
@@ -16,10 +13,6 @@ import { LoginDto } from './dto/login.dto';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
 import { LogoutDto } from './dto/logout.dto';
 import { UpdateMeDto } from './dto/update-me.dto';
-import { RegisterCompleteDto, RegisterRequestCodeDto, RegisterVerifyCodeDto } from './dto/registration.dto';
-import { RegistrationService } from './registration/registration.service';
-import { OtpSendDto, OtpVerifyDto } from './dto/otp.dto';
-import { OtpLoginService } from './otp/otp-login.service';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 
@@ -32,8 +25,6 @@ const AUTH_RATE_TTL_MS = 60_000;
 export class AuthController {
   constructor(
     private readonly authService: AuthService,
-    private readonly registrationService: RegistrationService,
-    private readonly otpLoginService: OtpLoginService,
   ) {}
 
   // Brute-force protection: limited attempts per client IP
@@ -41,13 +32,13 @@ export class AuthController {
   @UseGuards(ThrottlerGuard)
   @Throttle({ default: { limit: AUTH_RATE_LIMIT, ttl: AUTH_RATE_TTL_MS } })
   @ApiOperation({
-    summary: 'Register with email + password (role is always USER)',
-    description: 'Phone numbers must be verified first: use /auth/register/request-code → verify-code → complete.',
+    summary: 'Register with phone (or email) + password; role is always USER',
+    description: 'No SMS code: the phone number is not verified. Signed in right away. Next time: POST /auth/login.',
   })
   @ApiEnvelope(201, 'User registered and signed in', AuthSessionResponseDto)
   @ApiErrors(
-    [400, 'Validation error, or phone given (use the phone registration flow)'],
-    [409, 'Email already registered'],
+    [400, 'Validation error or invalid phone number'],
+    [409, 'Phone or email already registered'],
     [429, 'Too many attempts'],
   )
   register(@Body() registerDto: RegisterDto) {
@@ -63,107 +54,6 @@ export class AuthController {
   @ApiErrors([400, 'Validation error'], [401, 'Invalid credentials or deactivated account'], [429, 'Too many attempts'])
   login(@Body() loginDto: LoginDto) {
     return this.authService.login(loginDto);
-  }
-
-  @Post('otp/send')
-  @UseGuards(ThrottlerGuard)
-  @Throttle({ default: { limit: AUTH_RATE_LIMIT, ttl: AUTH_RATE_TTL_MS } })
-  @HttpCode(HttpStatus.OK)
-  @ApiOperation({
-    summary: 'Sign in with phone, step 1: send a 6-digit code (existing and new numbers)',
-    description:
-      'SMS_MODE=live: code sent by Eskiz SMS. Otherwise only OTP_DEV_MODE (never production) returns it as devCode; ' +
-      'without either → 503. REVIEW_PHONE gets the fixed REVIEW_CODE without SMS. ' +
-      'Code valid OTP_EXPIRY_MINUTES (5), 60 s between codes, 5 codes per hour per number.',
-  })
-  @ApiEnvelope(200, 'Code sent', RegisterCodeResponseDto)
-  @ApiErrors(
-    [400, 'Invalid phone number, or not a +998 number while SMS is used'],
-    [429, 'Resend cooldown or hourly limit (body.retryAfter + Retry-After header), or IP limit'],
-    [502, 'Eskiz rejected the SMS. Safe to retry later'],
-    [503, 'SMS delivery unavailable (SMS not live / not configured, Eskiz unreachable). Safe to retry later'],
-  )
-  sendOtp(@Body() dto: OtpSendDto) {
-    return this.otpLoginService.send(dto);
-  }
-
-  @Post('otp/verify')
-  @UseGuards(ThrottlerGuard)
-  @Throttle({ default: { limit: AUTH_RATE_LIMIT, ttl: AUTH_RATE_TTL_MS } })
-  @HttpCode(HttpStatus.OK)
-  @ApiOperation({
-    summary: 'Sign in with phone, step 2: check the code and log in',
-    description:
-      'Existing number: logs in (isNewUser=false). New number: creates a USER account (isNewUser=true). ' +
-      'A new account has name=null: show the first/last name screen, then PATCH /auth/me { name }. ' +
-      'Tokens are the same as from /auth/login and work with /auth/refresh.',
-  })
-  @ApiEnvelope(200, 'Login successful', OtpVerifyResponseDto)
-  @ApiErrors(
-    [400, 'Wrong, expired, already used or not requested code'],
-    [403, 'Account is blocked'],
-    [429, 'Too many wrong attempts for this code (request a new one), or too many attempts from this IP'],
-  )
-  verifyOtp(@Body() dto: OtpVerifyDto) {
-    return this.otpLoginService.verify(dto);
-  }
-
-  @Post('register/request-code')
-  @UseGuards(ThrottlerGuard)
-  @Throttle({ default: { limit: AUTH_RATE_LIMIT, ttl: AUTH_RATE_TTL_MS } })
-  @HttpCode(HttpStatus.OK)
-  @ApiOperation({
-    summary: 'Step 1: send a 6-digit registration code to a new phone number',
-    description:
-      'SMS_MODE=live: the code is sent by Eskiz SMS. SMS_MODE=test: only the Eskiz test text is sent (no code). ' +
-      'With OTP_DEV_MODE=true (never in production) the code is also returned as devCode. ' +
-      'Code valid OTP_EXPIRY_MINUTES (5), 60 s between codes, 5 codes per hour per number; ' +
-      'a new code invalidates the previous one. A failed SMS does not start the cooldown.',
-  })
-  @ApiEnvelope(200, 'Code sent', RegisterCodeResponseDto)
-  @ApiErrors(
-    [400, 'Invalid phone number, or not a +998 number while SMS is used'],
-    [409, 'Phone number already registered'],
-    [429, 'Resend cooldown or hourly limit (body.retryAfter + Retry-After header), or IP limit'],
-    [502, 'Eskiz rejected the SMS (template not approved, no balance, ...). Safe to retry later'],
-    [503, 'SMS delivery unavailable (SMS not live / not configured, Eskiz unreachable or login failed)'],
-  )
-  requestRegistrationCode(@Body() dto: RegisterRequestCodeDto) {
-    return this.registrationService.requestCode(dto);
-  }
-
-  @Post('register/verify-code')
-  @UseGuards(ThrottlerGuard)
-  @Throttle({ default: { limit: AUTH_RATE_LIMIT, ttl: AUTH_RATE_TTL_MS } })
-  @HttpCode(HttpStatus.OK)
-  @ApiOperation({
-    summary: 'Step 2: check the 6-digit code',
-    description: 'Returns a one-time verificationToken valid 10 minutes. OTP_MAX_ATTEMPTS (5) wrong attempts lock the code.',
-  })
-  @ApiEnvelope(200, 'Phone verified', RegisterVerifyResponseDto)
-  @ApiErrors(
-    [400, 'Wrong, expired, already used or not requested code; too many wrong attempts'],
-    [429, 'Too many attempts from this IP'],
-  )
-  verifyRegistrationCode(@Body() dto: RegisterVerifyCodeDto) {
-    return this.registrationService.verifyCode(dto);
-  }
-
-  @Post('register/complete')
-  @UseGuards(ThrottlerGuard)
-  @Throttle({ default: { limit: AUTH_RATE_LIMIT, ttl: AUTH_RATE_TTL_MS } })
-  @ApiOperation({
-    summary: 'Step 3: set the password and create the account',
-    description: 'Consumes the verificationToken. Tokens work with /auth/refresh like the ones from /auth/login.',
-  })
-  @ApiEnvelope(201, 'User registered and signed in', AuthSessionResponseDto)
-  @ApiErrors(
-    [400, 'Validation error, passwords do not match, or invalid/expired/used verification token'],
-    [409, 'Phone number already registered'],
-    [429, 'Too many attempts from this IP'],
-  )
-  completeRegistration(@Body() dto: RegisterCompleteDto) {
-    return this.registrationService.complete(dto);
   }
 
   @Post('refresh')

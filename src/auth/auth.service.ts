@@ -8,7 +8,6 @@ import { LoginDto } from './dto/login.dto';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
 import { UpdateMeDto } from './dto/update-me.dto';
 import * as bcrypt from 'bcryptjs';
-import { User } from '@prisma/client';
 import { normalizePhone } from '../common/utils/phone';
 
 @Injectable()
@@ -21,18 +20,21 @@ export class AuthService {
   ) {}
 
   async register(registerDto: RegisterDto) {
-    if (registerDto.phone) {
-      // A phone number must be verified with a code first
-      throw new BadRequestException(
-        'Phone registration requires verification: use /auth/register/request-code, /verify-code, /complete',
-      );
+    if (!registerDto.phone && !registerDto.email) {
+      throw new BadRequestException('Provide a phone number to register');
     }
-    if (!registerDto.email) {
-      throw new BadRequestException('Provide an email to register');
+    let phone: string | undefined;
+    if (registerDto.phone) {
+      // Uzbek numbers must be exactly +998 + 9 digits
+      phone = normalizePhone(registerDto.phone);
+      if (!phone || (phone.startsWith('+998') && phone.length !== 13)) {
+        throw new BadRequestException('Invalid phone number');
+      }
     }
 
     const user = await this.usersService.create({
       name: registerDto.name,
+      phone,
       email: registerDto.email,
       password: registerDto.password,
     });
@@ -77,14 +79,6 @@ export class AuthService {
       user: safeUser,
       ...tokens,
     };
-  }
-
-  /** Issues access + refresh tokens for an already verified user (used by phone registration). */
-  async issueSession(user: User) {
-    const { password: _, ...safeUser } = user;
-    const tokens = await this.generateTokens(user.id, user.role, user.email, user.phone);
-    await this.saveRefreshToken(user.id, tokens.refreshToken);
-    return { user: safeUser, ...tokens };
   }
 
   async refreshTokens(refreshTokenDto: RefreshTokenDto) {
