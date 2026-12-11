@@ -4,33 +4,29 @@ import { CreatePropertyDto } from './dto/create-property.dto';
 import { UpdatePropertyDto } from './dto/update-property.dto';
 import { PropertyFilterDto } from './dto/property-filter.dto';
 import { Prisma, Role, PropertyStatus } from '@prisma/client';
+import { OWNER_SELECT, withPublicUser } from '../common/utils/public-user';
+import { visibleProperty } from '../common/utils/visibility';
 
 @Injectable()
 export class PropertiesService {
   constructor(private readonly prisma: PrismaService) {}
 
   async create(ownerId: string, createPropertyDto: CreatePropertyDto) {
-    return this.prisma.property.create({
+    const property = await this.prisma.property.create({
       data: {
         ...createPropertyDto,
         ownerId,
       },
       include: {
         images: true,
-        owner: {
-          select: {
-            id: true,
-            name: true,
-            email: true,
-            phone: true,
-            role: true,
-          },
-        },
+        owner: { select: OWNER_SELECT },
       },
     });
+    return withPublicUser(property, 'owner');
   }
 
-  async findAll(filter: PropertyFilterDto, userRole?: Role) {
+  /** viewerId: the signed-in user; listings of people they blocked are left out. */
+  async findAll(filter: PropertyFilterDto, viewerId?: string) {
     const {
       page = 1,
       limit = 20,
@@ -49,12 +45,12 @@ export class PropertiesService {
       hasLocation,
     } = filter;
 
-    const where: Prisma.PropertyWhereInput = {};
+    const where: Prisma.PropertyWhereInput = visibleProperty(viewerId);
 
-    // Public users can only view AVAILABLE properties by default unless status is specified or user is admin/manager
+    // Only AVAILABLE properties unless a status is specified
     if (status) {
       where.status = status;
-    } else if (!userRole || (userRole !== Role.ADMIN && userRole !== Role.MANAGER)) {
+    } else {
       where.status = PropertyStatus.AVAILABLE;
     }
 
@@ -114,21 +110,13 @@ export class PropertiesService {
           images: {
             orderBy: { sortOrder: 'asc' },
           },
-          owner: {
-            select: {
-              id: true,
-              name: true,
-              email: true,
-              phone: true,
-              role: true,
-            },
-          },
+          owner: { select: OWNER_SELECT },
         },
       }),
     ]);
 
     return {
-      items: properties,
+      items: properties.map((p) => withPublicUser(p, 'owner')),
       meta: {
         page,
         limit,
@@ -139,21 +127,13 @@ export class PropertiesService {
   }
 
   async findOne(id: string) {
-    const property = await this.prisma.property.findUnique({
-      where: { id },
+    const property = await this.prisma.property.findFirst({
+      where: { id, ...visibleProperty() },
       include: {
         images: {
           orderBy: { sortOrder: 'asc' },
         },
-        owner: {
-          select: {
-            id: true,
-            name: true,
-            email: true,
-            phone: true,
-            role: true,
-          },
-        },
+        owner: { select: OWNER_SELECT },
       },
     });
 
@@ -161,35 +141,38 @@ export class PropertiesService {
       throw new NotFoundException(`Property with ID '${id}' not found`);
     }
 
+    return withPublicUser(property, 'owner');
+  }
+
+  /** For the owner and staff: also finds hidden listings. */
+  private async findForEdit(id: string) {
+    const property = await this.prisma.property.findUnique({ where: { id } });
+    if (!property) {
+      throw new NotFoundException(`Property with ID '${id}' not found`);
+    }
     return property;
   }
 
   async update(id: string, userId: string, userRole: Role, updatePropertyDto: UpdatePropertyDto) {
-    const property = await this.findOne(id);
+    const property = await this.findForEdit(id);
 
     if (property.ownerId !== userId && userRole !== Role.ADMIN && userRole !== Role.MANAGER) {
       throw new ForbiddenException('You do not have permission to modify this property');
     }
 
-    return this.prisma.property.update({
+    const updated = await this.prisma.property.update({
       where: { id },
       data: updatePropertyDto,
       include: {
         images: true,
-        owner: {
-          select: {
-            id: true,
-            name: true,
-            email: true,
-            phone: true,
-          },
-        },
+        owner: { select: OWNER_SELECT },
       },
     });
+    return withPublicUser(updated, 'owner');
   }
 
   async remove(id: string, userId: string, userRole: Role) {
-    const property = await this.findOne(id);
+    const property = await this.findForEdit(id);
 
     if (property.ownerId !== userId && userRole !== Role.ADMIN && userRole !== Role.MANAGER) {
       throw new ForbiddenException('You do not have permission to delete this property');

@@ -7,7 +7,9 @@ import { ReviewAccountService } from '../src/auth/review-account.service';
 import { bearer, createTestApp, Http, resetDb } from './utils';
 
 const PHONE = '+998901112233';
-const REVIEW = { REVIEW_PHONE: '+998 (90) 000-00-00', REVIEW_OTP_CODE: '000000', REVIEW_PASSWORD: '123456' };
+// Made up for the tests; the real ones exist only in the server .env
+const REVIEW_PHONE = '+998907778899';
+const REVIEW = { REVIEW_PHONE: '+998 (90) 777-88-99', REVIEW_CODE: '271828' };
 const LISTING = { title: 'Uyim', description: 'Sotiladi', propertyType: 'SHOP', purpose: 'SALE', price: 1, area: 1, address: 'Toshkent' };
 
 describe('Phone sign-in /auth/otp (e2e)', () => {
@@ -48,12 +50,12 @@ describe('Phone sign-in /auth/otp (e2e)', () => {
 
   it('new number: code → USER account, needsName → name saved → can post and delete own listing', async () => {
     const step1 = await send('+998 90 111-22-33').expect(200);
-    expect(step1.body.data).toMatchObject({ phone: PHONE, expiresIn: 180, retryAfter: 60, delivery: 'none' });
+    expect(step1.body.data).toMatchObject({ phone: PHONE, expiresIn: 300, retryAfter: 60, delivery: 'none' });
 
     const res = await verify(step1.body.data.devCode, '901112233').expect(200);
     const data = res.body.data;
     expect(data).toMatchObject({ isNewUser: true, needsName: true });
-    expect(data.user).toMatchObject({ phone: PHONE, role: Role.USER });
+    expect(data.user).toMatchObject({ phone: PHONE, name: null, email: null, role: Role.USER });
     expect(JSON.stringify(res.body)).not.toContain('password');
 
     // Name screen
@@ -100,8 +102,8 @@ describe('Phone sign-in /auth/otp (e2e)', () => {
     const wrong = code === '000000' ? '111111' : '000000';
     expect((await verify(wrong).expect(400)).body.message).toBe('Invalid code. Attempts left: 4');
     for (let i = 0; i < 3; i++) await verify(wrong).expect(400);
-    expect((await verify(wrong).expect(400)).body.message).toMatch(/too many wrong attempts/i);
-    await verify(code).expect(400); // locked
+    expect((await verify(wrong).expect(429)).body.message).toMatch(/too many wrong attempts/i);
+    await verify(code).expect(429); // locked
     expect(await prisma.user.count()).toBe(0);
 
     await prisma.registrationChallenge.deleteMany();
@@ -128,10 +130,19 @@ describe('Phone sign-in /auth/otp (e2e)', () => {
     await verify(loginCode).expect(200);
   });
 
-  it('deactivated account cannot sign in', async () => {
+  it('an account without a password cannot be used with /auth/login', async () => {
+    await signIn();
+    for (const password of ['x', 'null', 'undefined']) {
+      await http().post('/api/auth/login').send({ phone: PHONE, password }).expect((r) => {
+        if (![400, 401].includes(r.status)) throw new Error(`status ${r.status}`);
+      });
+    }
+  });
+
+  it('blocked account cannot sign in: 403, because the app shows 400/401 as "wrong code"', async () => {
     await prisma.user.create({ data: { name: 'X', phone: PHONE, password: 'x', isActive: false } });
     const code = (await send().expect(200)).body.data.devCode;
-    await verify(code).expect(401);
+    await verify(code).expect(403);
   });
 
   it('production + live: the code goes only by SMS and works', async () => {
@@ -149,68 +160,65 @@ describe('Phone sign-in /auth/otp (e2e)', () => {
     expect(sent).toHaveLength(0);
   });
 
-  describe('App Store / Play review account (+998 90 000 00 00 / code 000000, AGENT)', () => {
-    it('works in production even when SMS is off: fixed code, no SMS, no devCode, no limits', async () => {
+  describe('App Store / Play review account', () => {
+    const account = () => prisma.user.findUniqueOrThrow({ where: { phone: REVIEW_PHONE } });
+    const passCooldown = () =>
+      prisma.$executeRaw`UPDATE registration_challenges SET "createdAt" = "createdAt" - interval '61 seconds'`;
+
+    it('works in production even when SMS is off: fixed code, no SMS, no devCode, plain USER with a name', async () => {
       production(REVIEW);
       await app.get(ReviewAccountService).sync(); // runs on every server start
-      const account = await prisma.user.findUniqueOrThrow({ where: { phone: '+998900000000' } });
-      expect(account.role).toBe(Role.AGENT);
+      expect(await account()).toMatchObject({ role: Role.USER, name: 'App Review', password: null });
 
-      for (let i = 0; i < 7; i++) {
-        const res = await send('+998900000000').expect(200);
-        expect(res.body.data).toMatchObject({ phone: '+998900000000', delivery: 'none' });
-        expect(res.body.data.devCode).toBeUndefined();
-      }
+      const res = await send(REVIEW_PHONE).expect(200);
+      expect(res.body.data).toMatchObject({ phone: REVIEW_PHONE, delivery: 'none' });
+      expect(res.body.data.devCode).toBeUndefined();
+      expect(JSON.stringify(res.body)).not.toContain(REVIEW.REVIEW_CODE);
       expect(sent).toHaveLength(0);
 
-      await verify('654321', '+998900000000').expect(400);
-      const data = (await verify('000000', '900000000').expect(200)).body.data;
-      expect(data).toMatchObject({ isNewUser: false, needsName: false });
-      expect(data.user).toMatchObject({ id: account.id, role: Role.AGENT });
-      const me = await http().get('/api/auth/me').set(bearer(data.accessToken)).expect(200);
-      expect(me.body.data.role).toBe(Role.AGENT);
-
-      // Reviewer can post and delete a listing
-      const listing = await http().post('/api/properties').set(bearer(data.accessToken)).send(LISTING).expect(201);
-      await http().delete(`/api/properties/${listing.body.data.id}`).set(bearer(data.accessToken)).expect(200);
-
-      // Same credentials also work as phone + password
-      await http().post('/api/auth/login').send({ phone: '+998900000000', password: '123456' }).expect(200);
+      await verify('654321', REVIEW_PHONE).expect(400);
+      const data = (await verify(REVIEW.REVIEW_CODE, REVIEW_PHONE).expect(200)).body.data;
+      expect(data).toMatchObject({ isNewUser: false, needsName: false, user: { role: Role.USER, name: 'App Review' } });
+      await verify(REVIEW.REVIEW_CODE, REVIEW_PHONE).expect(400); // single use, like any code
     });
 
-    it('without REVIEW_PASSWORD the first sign-in creates an AGENT account and asks the name', async () => {
-      production({ REVIEW_PHONE: REVIEW.REVIEW_PHONE, REVIEW_OTP_CODE: '000000' });
-      await send('+998900000000').expect(200);
-      const data = (await verify('000000', '+998900000000').expect(200)).body.data;
-      expect(data).toMatchObject({ isNewUser: true, needsName: true });
-      expect(data.user.role).toBe(Role.AGENT);
-    });
-
-    it('startup sync creates the AGENT account from REVIEW_PHONE + REVIEW_OTP_CODE alone', async () => {
-      production({ REVIEW_PHONE: REVIEW.REVIEW_PHONE, REVIEW_OTP_CODE: '000000' });
-      await app.get(ReviewAccountService).sync();
-      const account = await prisma.user.findUniqueOrThrow({ where: { phone: '+998900000000' } });
-      expect(account).toMatchObject({ role: Role.AGENT, name: 'App Review', isActive: true });
-    });
-
-    it('REVIEW_ROLE=USER keeps a plain user; an existing USER review account is switched to the configured role', async () => {
-      await prisma.user.create({ data: { name: 'Old review', phone: '+998900000000', password: 'x', role: Role.USER } });
+    it('limits apply: cooldown, 5 codes per hour, 5 wrong attempts', async () => {
       production(REVIEW);
-      await app.get(ReviewAccountService).sync();
-      expect((await prisma.user.findUniqueOrThrow({ where: { phone: '+998900000000' } })).role).toBe(Role.AGENT);
+      for (let i = 0; i < 5; i++) {
+        await send(REVIEW_PHONE).expect(200);
+        await send(REVIEW_PHONE).expect(429);
+        await passCooldown();
+      }
+      await send(REVIEW_PHONE).expect(429);
 
-      production({ ...REVIEW, REVIEW_ROLE: 'USER' });
+      for (let i = 0; i < 4; i++) await verify('654321', REVIEW_PHONE).expect(400);
+      await verify('654321', REVIEW_PHONE).expect(429);
+      await verify(REVIEW.REVIEW_CODE, REVIEW_PHONE).expect(429);
+    });
+
+    it('account deleted during the review: signing in again recreates it with a name', async () => {
+      production(REVIEW);
+      await send(REVIEW_PHONE).expect(200);
+      const data = (await verify(REVIEW.REVIEW_CODE, REVIEW_PHONE).expect(200)).body.data;
+      expect(data).toMatchObject({ isNewUser: true, needsName: false, user: { role: Role.USER, name: 'App Review' } });
+    });
+
+    it('startup sync turns an AGENT review account into USER, fills the name, accepts the old REVIEW_OTP_CODE', async () => {
+      await prisma.user.create({ data: { phone: REVIEW_PHONE, role: Role.AGENT, isActive: false } });
+      production({ REVIEW_PHONE, REVIEW_OTP_CODE: REVIEW.REVIEW_CODE, REVIEW_ROLE: 'AGENT' });
       await app.get(ReviewAccountService).sync();
-      expect((await prisma.user.findUniqueOrThrow({ where: { phone: '+998900000000' } })).role).toBe(Role.USER);
+      expect(await account()).toMatchObject({ role: Role.USER, name: 'App Review', isActive: true });
+      await send(REVIEW_PHONE).expect(200);
+      await verify(REVIEW.REVIEW_CODE, REVIEW_PHONE).expect(200);
     });
 
     it('fixed code is disabled if the number belongs to an admin', async () => {
-      await prisma.user.create({ data: { name: 'Admin', phone: '+998900000000', password: 'x', role: Role.ADMIN } });
+      await prisma.user.create({ data: { name: 'Admin', phone: REVIEW_PHONE, role: Role.ADMIN } });
       production(REVIEW);
-      await send('+998900000000').expect(503); // normal path, and production has no SMS here
-      await verify('000000', '+998900000000').expect(400);
+      await send(REVIEW_PHONE).expect(503); // normal path, and production has no SMS here
+      await verify(REVIEW.REVIEW_CODE, REVIEW_PHONE).expect(400);
       await app.get(ReviewAccountService).sync();
-      expect((await prisma.user.findUniqueOrThrow({ where: { phone: '+998900000000' } })).role).toBe(Role.ADMIN);
+      expect((await account()).role).toBe(Role.ADMIN);
     });
 
     it('other numbers do not get the review code', async () => {
@@ -218,7 +226,7 @@ describe('Phone sign-in /auth/otp (e2e)', () => {
       await send().expect(200);
       expect(sent).toHaveLength(1);
       const code = sent[0].message.match(/\d{6}/)![0];
-      if (code !== '000000') await verify('000000').expect(400);
+      if (code !== REVIEW.REVIEW_CODE) await verify(REVIEW.REVIEW_CODE).expect(400);
     });
   });
 

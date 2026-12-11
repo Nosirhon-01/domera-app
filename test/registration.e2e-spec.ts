@@ -39,7 +39,7 @@ describe('Phone registration (e2e)', () => {
     const step1 = await requestCode('+998 90 111-22-33').expect(200);
     expect(step1.body).toMatchObject({
       success: true,
-      data: { phone: PHONE, expiresIn: 180, retryAfter: 60, delivery: 'none', devCode: expect.stringMatching(/^\d{6}$/) },
+      data: { phone: PHONE, expiresIn: 300, retryAfter: 60, delivery: 'none', devCode: expect.stringMatching(/^\d{6}$/) },
     });
 
     const step2 = await verify(step1.body.data.devCode, '901112233').expect(200);
@@ -248,7 +248,7 @@ describe('Phone registration (e2e)', () => {
       expect(res.body.data).toEqual({
         message: 'Verification code sent by SMS',
         phone: PHONE,
-        expiresIn: 180,
+        expiresIn: 300,
         retryAfter: 60,
         delivery: 'sms',
       });

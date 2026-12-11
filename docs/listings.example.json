@@ -1,0 +1,17 @@
+[
+  {
+    "ownerName": "SOTUVCHINING HAQIQIY ISMI",
+    "ownerPhone": "+998XXXXXXXXX",
+    "title": "E'lon sarlavhasi",
+    "description": "Batafsil tavsif",
+    "propertyType": "OFFICE | SHOP | RESTAURANT | WAREHOUSE | LAND | BUILDING | BUSINESS_CENTER | OTHER",
+    "purpose": "SALE | RENT | SALE_AND_RENT",
+    "price": 0,
+    "currency": "USD",
+    "area": 0,
+    "address": "Shahar, tuman, ko'cha, uy",
+    "latitude": 41.311081,
+    "longitude": 69.240562,
+    "photos": ["photos/1-1.jpg", "photos/1-2.jpg"]
+  }
+]

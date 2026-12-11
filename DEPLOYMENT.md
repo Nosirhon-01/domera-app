@@ -1,6 +1,6 @@
 # DOMERA backend — production deployment (PM2)
 
-Server: `162.35.179.239` · directory `/root/domera-app` · PM2 process `domera-api` · port `3000` · prefix `/api`
+Server: `162.35.39.56` · directory `/root/domera-app` · PM2 process `domera-api` · port `3000` · prefix `/api`
 
 Steps are grouped by risk:
 
@@ -89,27 +89,29 @@ grep -E '^(CREATE|ALTER|DROP)' /root/domera-schema-diff.sql
 Expected — **only** these statements (the `avatar` line is absent if the columns already exist):
 
 ```
-CREATE TYPE "DevicePlatform" ...
+CREATE TYPE "DevicePlatform" / "ReportTargetType" / "ReportReason" / "ReportStatus"
 ALTER TABLE "users" ADD COLUMN "avatar" TEXT, ADD COLUMN "bio" TEXT   (only if missing)
-CREATE TABLE "conversations" / "conversation_participants" / "messages" / "device_tokens" / "registration_challenges"
+ALTER TABLE "users" ADD COLUMN "isVerified" ..., ALTER COLUMN "name" DROP NOT NULL, ALTER COLUMN "password" DROP NOT NULL
+ALTER TABLE "properties" ADD COLUMN "isHidden" ...
+CREATE TABLE "conversations" / "conversation_participants" / "messages" / "device_tokens" / "registration_challenges" / "reports" / "user_blocks"
 CREATE INDEX / CREATE UNIQUE INDEX on those new tables
 ALTER TABLE <new table> ADD CONSTRAINT ..._fkey FOREIGN KEY ...
 ```
 
-**Stop** if the output contains `DROP`, `ALTER COLUMN`, `ALTER TYPE`, `RENAME`, or any change to
-`users`/`properties`/`property_images`/`favorites`/`refresh_tokens` other than adding `avatar`/`bio`.
+**Stop** if the output contains anything else: `DROP TABLE`/`DROP COLUMN`, `ALTER TYPE`, `RENAME`, or any other change to
+`users`/`properties`/`property_images`/`favorites`/`refresh_tokens`.
 That would mean production differs from the baseline (`prisma/migrations/0_init`) — send the file
 `/root/domera-schema-diff.sql` (it contains no secrets) for review.
 
 ## 6. 🔴 Apply migrations — requires approval
 
 The live database predates migration tracking. Step 6a records that the baseline (`0_init`, the five
-existing tables) is already present **without running it**. Step 6b runs only the additive migration
-`20261021120000_add_profile_chat_device_tokens` (idempotent: `IF NOT EXISTS` everywhere, no DROP).
+existing tables) is already present **without running it**. Step 6b runs all the later migrations.
+None of them deletes existing users or listings (the only dropped table, `otp_codes`, is created and dropped within this same run).
 
 ```bash
 npx prisma migrate resolve --applied 0_init        # 6a: creates _prisma_migrations, marks baseline
-npx prisma migrate deploy                          # 6b: adds avatar/bio (if missing) + 4 new tables
+npx prisma migrate deploy                          # 6b: all later migrations, up to 20261211120000_reports_blocks_moderation
 npx prisma migrate status                          # expect: Database schema is up to date
 npx prisma migrate diff --from-schema-datasource prisma/schema.prisma --to-schema-datamodel prisma/schema.prisma --exit-code && echo NO DRIFT
 ```
@@ -193,10 +195,10 @@ pg_restore --clean --if-exists --no-owner -d "$PGURL" /root/backups/<file>.dump
 
 ## 10. HTTPS (Caddy in front of PM2)
 
-Needs a domain (e.g. `api.domera.uz`) whose DNS **A record points to `162.35.179.239`**.
+Needs a domain (e.g. `api.domera.uz`) whose DNS **A record points to `162.35.39.56`**.
 
 ```bash
-# 🟢 DNS check — must print 162.35.179.239
+# 🟢 DNS check — must print 162.35.39.56
 getent hosts api.domera.uz
 
 # 🟡 Install Caddy (Debian/Ubuntu)
@@ -217,24 +219,24 @@ Then in `.env` add `TRUST_PROXY=true` and `pm2 restart domera-api --update-env`.
 
 **After the new app build (with the `https://api.domera.uz/api` base URL) is published**, close plain HTTP:
 add `HOST=127.0.0.1` to `.env`, restart PM2, and `ufw deny 3000/tcp` if ufw is on. Until then, old app
-builds keep working over `http://162.35.179.239:3000`.
+builds keep working over `http://162.35.39.56:3000`.
 
 ## 11. Phone sign-in / registration (Eskiz SMS) and the review account
 
 **App sign-in** (the "Kirish" screen) — new numbers get a USER account, no password:
 
 ```
-POST /api/auth/otp/send    {"phone":"+998901234567"}  → {phone, expiresIn:180, retryAfter:60, delivery, devCode?}
+POST /api/auth/otp/send    {"phone":"+998901234567"}  → {phone, expiresIn:300, retryAfter:60, delivery, devCode?}
 POST /api/auth/otp/verify  {"phone":"+998901234567","code":"123456"}
      → {user, accessToken, refreshToken, isNewUser, needsName}
-       needsName=true → app asks first/last name → PATCH /api/auth/me {"name":"Ali Valiyev"}
+       new account: user.name=null → app asks first/last name → PATCH /api/auth/me {"name":"Ali Valiyev"}
 ```
 
 **Registration with a password** (optional second flow) in three steps:
 
 ```
 POST /api/auth/register/request-code {"phone":"+998901234567"}
-     → {phone, expiresIn:180, retryAfter:60, delivery:"sms"|"test"|"none", devCode?}
+     → {phone, expiresIn:300, retryAfter:60, delivery:"sms"|"test"|"none", devCode?}
        400 bad / non-+998 number · 409 already registered · 429 cooldown · 502 Eskiz rejected · 503 SMS unavailable
 POST /api/auth/register/verify-code  {"phone":"+998901234567","code":"123456"}
      → {verificationToken, expiresIn:600}                   one-time token
@@ -242,7 +244,7 @@ POST /api/auth/register/complete     {"verificationToken":"...","password":"Secr
      → {user, accessToken, refreshToken}                    same shape as /auth/login
 ```
 
-Limits: code valid `OTP_EXPIRY_MINUTES` (3), 60 s between codes, 5 codes per hour per number,
+Limits: code valid `OTP_EXPIRY_MINUTES` (5), 60 s between codes, 5 codes per hour per number,
 `OTP_MAX_ATTEMPTS` (5) wrong attempts per code. A failed SMS does not start the cooldown.
 Only hashes of the code and of the verification token are stored (`registration_challenges`).
 
@@ -254,11 +256,11 @@ Only hashes of the code and of the verification token are stored (`registration_
 | `ESKIZ_BASE_URL` | Default `https://notify.eskiz.uz/api` |
 | `ESKIZ_TEST_MESSAGE` | One of `This is test from Eskiz` · `Bu Eskiz dan test` · `Это тест от Eskiz` |
 | `OTP_MESSAGE_TEMPLATE` | Live SMS text, `{code}` is replaced. Must match the Eskiz-approved template exactly |
-| `OTP_EXPIRY_MINUTES`, `OTP_MAX_ATTEMPTS` | Default 3 and 5 |
+| `OTP_EXPIRY_MINUTES`, `OTP_MAX_ATTEMPTS` | Default 5 and 5 |
 | `OTP_DEV_MODE=true` | Returns the code as `devCode`. **Never in production**: the server refuses to start with `NODE_ENV=production` and `OTP_DEV_MODE=true` |
-| `REVIEW_PHONE`, `REVIEW_OTP_CODE` | Reviewer signs in like a user: this number always accepts this fixed code, no SMS, no limits. Disabled if the number belongs to an admin/manager |
+| `REVIEW_PHONE`, `REVIEW_CODE` | Reviewer signs in like a user: this number gets this fixed 6-digit code, no SMS, usual limits. The account is always a plain `USER`. Disabled if the number belongs to an admin/manager |
 | `REVIEW_EMAIL`, `REVIEW_PASSWORD` | Reviewer account created/updated on every start; also allows `/auth/login` with phone or email + password |
-| `REVIEW_ROLE` | `AGENT` (default) or `USER`. Never admin/manager |
+| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_ADMIN_CHAT_ID` | Telegram message to the admins about every new report. Without both, reports are only visible in `GET /api/admin/reports` |
 
 In production only `SMS_MODE=live` can deliver codes (the review number always works). With `test` or `off`, request-code returns **503**
 ("SMS verification is temporarily unavailable") and nothing is sent or stored. Login with password, refresh

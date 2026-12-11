@@ -73,8 +73,8 @@ export class AuthController {
     summary: 'Sign in with phone, step 1: send a 6-digit code (existing and new numbers)',
     description:
       'SMS_MODE=live: code sent by Eskiz SMS. Otherwise only OTP_DEV_MODE (never production) returns it as devCode; ' +
-      'without either → 503. REVIEW_PHONE gets REVIEW_OTP_CODE without SMS or limits. ' +
-      'Code valid OTP_EXPIRY_MINUTES (3), 60 s between codes, 5 codes per hour per number.',
+      'without either → 503. REVIEW_PHONE gets the fixed REVIEW_CODE without SMS. ' +
+      'Code valid OTP_EXPIRY_MINUTES (5), 60 s between codes, 5 codes per hour per number.',
   })
   @ApiEnvelope(200, 'Code sent', RegisterCodeResponseDto)
   @ApiErrors(
@@ -95,14 +95,14 @@ export class AuthController {
     summary: 'Sign in with phone, step 2: check the code and log in',
     description:
       'Existing number: logs in (isNewUser=false). New number: creates a USER account (isNewUser=true). ' +
-      'needsName=true: show the first/last name screen, then PATCH /auth/me { name }. ' +
+      'A new account has name=null: show the first/last name screen, then PATCH /auth/me { name }. ' +
       'Tokens are the same as from /auth/login and work with /auth/refresh.',
   })
   @ApiEnvelope(200, 'Login successful', OtpVerifyResponseDto)
   @ApiErrors(
-    [400, 'Wrong, expired, already used or not requested code; too many wrong attempts'],
-    [401, 'Account is deactivated'],
-    [429, 'Too many attempts from this IP'],
+    [400, 'Wrong, expired, already used or not requested code'],
+    [403, 'Account is blocked'],
+    [429, 'Too many wrong attempts for this code (request a new one), or too many attempts from this IP'],
   )
   verifyOtp(@Body() dto: OtpVerifyDto) {
     return this.otpLoginService.verify(dto);
@@ -117,7 +117,7 @@ export class AuthController {
     description:
       'SMS_MODE=live: the code is sent by Eskiz SMS. SMS_MODE=test: only the Eskiz test text is sent (no code). ' +
       'With OTP_DEV_MODE=true (never in production) the code is also returned as devCode. ' +
-      'Code valid OTP_EXPIRY_MINUTES (3), 60 s between codes, 5 codes per hour per number; ' +
+      'Code valid OTP_EXPIRY_MINUTES (5), 60 s between codes, 5 codes per hour per number; ' +
       'a new code invalidates the previous one. A failed SMS does not start the cooldown.',
   })
   @ApiEnvelope(200, 'Code sent', RegisterCodeResponseDto)

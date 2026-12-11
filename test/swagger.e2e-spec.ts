@@ -57,6 +57,15 @@ describe('Swagger document (e2e)', () => {
     );
   });
 
+  it('documents reports and blocks', () => {
+    expect(dataRef('/api/reports', 'post', '201')).toBe('#/components/schemas/ReportResponseDto');
+    expect(props('CreateReportDto')).toEqual(['targetType', 'targetId', 'reason', 'comment']);
+    expect(dataRef('/api/blocks', 'post', '201')).toBe('#/components/schemas/BlockResponseDto');
+    expect(dataRef('/api/blocks', 'get', '200')).toBe('#/components/schemas/BlockListResponseDto');
+    expect(doc.paths['/api/blocks/{userId}'].delete).toBeDefined();
+    expect(props('PropertyOwnerDto')).toEqual(expect.arrayContaining(['id', 'name', 'phone', 'avatar', 'isVerified']));
+  });
+
   it('documents login/register with the same session shape', () => {
     expect(dataRef('/api/auth/login', 'post', '200')).toBe('#/components/schemas/AuthSessionResponseDto');
     expect(dataRef('/api/auth/register', 'post', '201')).toBe('#/components/schemas/AuthSessionResponseDto');

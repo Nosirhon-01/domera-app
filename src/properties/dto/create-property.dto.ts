@@ -2,6 +2,8 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { PropertyPurpose, PropertyStatus, PropertyType } from '@prisma/client';
 import { IsEnum, IsNumber, IsOptional, IsString, Min } from 'class-validator';
 
+// No property initializers here: UpdatePropertyDto inherits them, so a PATCH would silently reset those fields.
+// The database has the same defaults.
 export class CreatePropertyDto {
   @ApiProperty({ example: 'Modern Commercial Office Space', description: 'Title of property' })
   @IsString()
@@ -27,7 +29,7 @@ export class CreatePropertyDto {
   @ApiPropertyOptional({ example: 'USD', default: 'USD', description: 'Currency code' })
   @IsOptional()
   @IsString()
-  currency?: string = 'USD';
+  currency?: string;
 
   @ApiProperty({ example: 200, description: 'Total area in square meters' })
   @IsNumber()
@@ -51,5 +53,5 @@ export class CreatePropertyDto {
   @ApiPropertyOptional({ enum: PropertyStatus, default: PropertyStatus.AVAILABLE, description: 'Property status' })
   @IsOptional()
   @IsEnum(PropertyStatus)
-  status?: PropertyStatus = PropertyStatus.AVAILABLE;
+  status?: PropertyStatus;
 }

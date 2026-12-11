@@ -17,7 +17,9 @@ export function configureApp(app: NestExpressApplication) {
 
   // Behind a reverse proxy (Caddy/nginx) — use X-Forwarded-* for client IP and protocol
   if (configService.get<string>('TRUST_PROXY') === 'true') {
-    app.set('trust proxy', 1);
+    // Only a proxy on this machine / private network is trusted: while port 3000 is still public,
+    // a direct client must not be able to fake its IP and bypass the rate limits
+    app.set('trust proxy', ['loopback', 'uniquelocal']);
   }
 
   // Global Prefix

@@ -46,6 +46,7 @@ export class ConversationsController {
   })
   @ApiResponse({ status: 400, description: 'Cannot start conversation with yourself' })
   @ApiResponse({ status: 401, description: 'Unauthorized' })
+  @ApiResponse({ status: 403, description: 'One of the two users blocked the other' })
   @ApiResponse({ status: 404, description: 'Participant not found' })
   createOrGet(
     @CurrentUser('id') userId: string,
@@ -115,6 +116,7 @@ export class ConversationsController {
   @ApiResponse({ status: 201, description: 'Message sent' })
   @ApiResponse({ status: 400, description: 'Validation error (empty or too long message)' })
   @ApiResponse({ status: 401, description: 'Unauthorized' })
+  @ApiResponse({ status: 403, description: 'One of the two users blocked the other' })
   @ApiResponse({ status: 404, description: 'Conversation not found (or not a participant)' })
   sendMessage(
     @Param('id') conversationId: string,

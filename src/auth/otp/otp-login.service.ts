@@ -1,14 +1,12 @@
-import { Injectable, Logger, UnauthorizedException } from '@nestjs/common';
+import { ForbiddenException, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Prisma, Role, User } from '@prisma/client';
-import * as bcrypt from 'bcryptjs';
-import { randomBytes } from 'crypto';
 import { PrismaService } from '../../prisma/prisma.service';
 import { normalizePhone } from '../../common/utils/phone';
 import { AuthService } from '../auth.service';
 import { OtpSendDto, OtpVerifyDto } from '../dto/otp.dto';
 import { DEFAULT_USER_NAME, OtpChallengeService } from './otp-challenge.service';
-import { REVIEW_ROLES, reviewRole } from '../review-account.service';
+import { REVIEW_ROLES, reviewCode, reviewName } from '../review-account.service';
 
 /**
  * Phone + code sign-in used by the mobile app ("Kirish" screen):
@@ -16,8 +14,8 @@ import { REVIEW_ROLES, reviewRole } from '../review-account.service';
  *   POST /auth/otp/verify → existing number: logs in. New number: creates a USER account.
  *                           needsName=true → the app asks for first/last name and saves it with PATCH /auth/me.
  *
- * App Store / Google Play review: REVIEW_PHONE always accepts REVIEW_OTP_CODE (no SMS, no limits),
- * The review account gets REVIEW_ROLE (AGENT by default). Never works for an admin/manager number.
+ * App Store / Google Play review: REVIEW_PHONE accepts the fixed REVIEW_CODE (no SMS, same limits).
+ * The review account is a plain USER. Never works for an admin/manager number.
  */
 @Injectable()
 export class OtpLoginService {
@@ -46,25 +44,30 @@ export class OtpLoginService {
     let user = await this.findByPhone(phone);
     let isNewUser = false;
     if (!user) {
-      user = await this.createUser(phone, dto.name, isReview ? reviewRole(this.config) : Role.USER);
+      user = await this.createUser(phone, dto.name?.trim() || (isReview ? reviewName(this.config) : null));
       isNewUser = true;
-    } else if (isReview && REVIEW_ROLES.includes(user.role) && user.role !== reviewRole(this.config)) {
-      user = await this.prisma.user.update({ where: { id: user.id }, data: { role: reviewRole(this.config) } });
-    } else if (dto.name?.trim() && user.name === DEFAULT_USER_NAME) {
+    } else if (isReview && REVIEW_ROLES.includes(user.role) && user.role !== Role.USER) {
+      user = await this.prisma.user.update({ where: { id: user.id }, data: { role: Role.USER } });
+    } else if (dto.name?.trim() && this.needsName(user)) {
       // Name sent together with the code for an account that never got one
       user = await this.prisma.user.update({ where: { id: user.id }, data: { name: dto.name.trim() } });
     }
     if (!user.isActive) {
-      throw new UnauthorizedException('User account is deactivated');
+      // Not 401: the app shows 400/401 of this endpoint as "wrong code"
+      throw new ForbiddenException('User account is deactivated');
     }
 
     const session = await this.authService.issueSession(user);
     return {
       message: 'Login successful',
       isNewUser,
-      needsName: !user.name?.trim() || user.name === DEFAULT_USER_NAME,
+      needsName: this.needsName(user),
       ...session,
     };
+  }
+
+  private needsName(user: User): boolean {
+    return !user.name?.trim() || user.name === DEFAULT_USER_NAME;
   }
 
   private findByPhone(phone: string): Promise<User | null> {
@@ -75,15 +78,15 @@ export class OtpLoginService {
     return normalizePhone(this.config.get<string>('REVIEW_PHONE')) === phone;
   }
 
-  private async createUser(phone: string, name: string | undefined, role: Role): Promise<User> {
+  private async createUser(phone: string, name: string | null): Promise<User> {
     try {
       return await this.prisma.user.create({
         data: {
-          name: name?.trim() || DEFAULT_USER_NAME,
+          // Both can be set later with PATCH /auth/me
+          name,
+          password: null,
           phone,
-          // Signs in with codes; the random password is never shown (can be set later with PATCH /auth/me)
-          password: await bcrypt.hash(randomBytes(24).toString('base64url'), 10),
-          role,
+          role: Role.USER,
           isActive: true,
         },
       });
@@ -100,8 +103,8 @@ export class OtpLoginService {
   /** Fixed review code for REVIEW_PHONE, or null. Never for privileged accounts. */
   private async reviewCodeFor(phone: string): Promise<string | null> {
     const reviewPhone = normalizePhone(this.config.get<string>('REVIEW_PHONE'));
-    const reviewCode = this.config.get<string>('REVIEW_OTP_CODE')?.trim();
-    if (!reviewPhone || reviewPhone !== phone || !reviewCode || !/^\d{6}$/.test(reviewCode)) {
+    const code = reviewCode(this.config);
+    if (!reviewPhone || reviewPhone !== phone || !code || !/^\d{6}$/.test(code)) {
       return null;
     }
     const owner = await this.findByPhone(phone);
@@ -109,6 +112,6 @@ export class OtpLoginService {
       this.logger.error(`REVIEW_PHONE belongs to a ${owner.role} account — review code disabled, use another number`);
       return null;
     }
-    return reviewCode;
+    return code;
   }
 }

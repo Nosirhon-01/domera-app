@@ -1,20 +1,29 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { AgentsQueryDto } from './dto/agents-query.dto';
-import { Role } from '@prisma/client';
+import { Prisma, PropertyStatus, Role } from '@prisma/client';
+import { displayName } from '../common/utils/public-user';
+import { visibleUser } from '../common/utils/visibility';
+
+/** Sellers: agents, and any USER with at least one active listing. */
+const SELLER: Prisma.UserWhereInput = {
+  OR: [
+    { role: Role.AGENT },
+    { role: Role.USER, properties: { some: { status: PropertyStatus.AVAILABLE, isHidden: false } } },
+  ],
+};
+
+const COUNT_LISTINGS = { select: { properties: { where: { isHidden: false } } } };
 
 @Injectable()
 export class AgentsService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async findAll(query: AgentsQueryDto) {
+  async findAll(query: AgentsQueryDto, viewerId?: string) {
     const { page = 1, limit = 20, search } = query;
     const skip = (page - 1) * limit;
 
-    const where: any = {
-      role: Role.AGENT,
-      isActive: true,
-    };
+    const where: Prisma.UserWhereInput = { AND: [visibleUser(viewerId), SELLER] };
 
     if (search) {
       where.OR = [
@@ -36,23 +45,21 @@ export class AgentsService {
           email: true,
           phone: true,
           avatar: true,
+          isVerified: true,
           bio: true,
           createdAt: true,
-          _count: {
-            select: {
-              properties: true,
-            },
-          },
+          _count: COUNT_LISTINGS,
         },
       }),
     ]);
 
     const items = agents.map((a) => ({
       id: a.id,
-      name: a.name,
+      name: displayName(a.name),
       email: a.email,
       phone: a.phone,
       avatar: a.avatar,
+      isVerified: a.isVerified,
       bio: a.bio,
       createdAt: a.createdAt,
       propertiesCount: a._count.properties,
@@ -71,20 +78,17 @@ export class AgentsService {
 
   async findOne(id: string) {
     const agent = await this.prisma.user.findFirst({
-      where: { id, role: Role.AGENT, isActive: true },
+      where: { AND: [{ id }, visibleUser(), SELLER] },
       select: {
         id: true,
         name: true,
         email: true,
         phone: true,
         avatar: true,
+        isVerified: true,
         bio: true,
         createdAt: true,
-        _count: {
-          select: {
-            properties: true,
-          },
-        },
+        _count: COUNT_LISTINGS,
       },
     });
 
@@ -94,10 +98,11 @@ export class AgentsService {
 
     return {
       id: agent.id,
-      name: agent.name,
+      name: displayName(agent.name),
       email: agent.email,
       phone: agent.phone,
       avatar: agent.avatar,
+      isVerified: agent.isVerified,
       bio: agent.bio,
       createdAt: agent.createdAt,
       propertiesCount: agent._count.properties,

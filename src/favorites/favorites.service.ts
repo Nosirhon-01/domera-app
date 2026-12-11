@@ -1,4 +1,7 @@
 import { Injectable, NotFoundException, ConflictException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import { OWNER_SELECT, withPublicUser } from '../common/utils/public-user';
+import { visibleProperty } from '../common/utils/visibility';
 import { PrismaService } from '../prisma/prisma.service';
 import { PaginationQueryDto } from '../common/dto/pagination-query.dto';
 
@@ -66,11 +69,12 @@ export class FavoritesService {
   async getUserFavorites(userId: string, query: PaginationQueryDto) {
     const { page = 1, limit = 20 } = query;
     const skip = (page - 1) * limit;
+    const where: Prisma.FavoriteWhereInput = { userId, property: visibleProperty(userId) };
 
     const [total, favorites] = await Promise.all([
-      this.prisma.favorite.count({ where: { userId } }),
+      this.prisma.favorite.count({ where }),
       this.prisma.favorite.findMany({
-        where: { userId },
+        where,
         skip,
         take: limit,
         orderBy: { createdAt: 'desc' },
@@ -78,14 +82,7 @@ export class FavoritesService {
           property: {
             include: {
               images: true,
-              owner: {
-                select: {
-                  id: true,
-                  name: true,
-                  email: true,
-                  phone: true,
-                },
-              },
+              owner: { select: OWNER_SELECT },
             },
           },
         },
@@ -93,7 +90,7 @@ export class FavoritesService {
     ]);
 
     return {
-      items: favorites.map((f) => f.property),
+      items: favorites.map((f) => withPublicUser(f.property, 'owner')),
       meta: {
         page,
         limit,

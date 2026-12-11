@@ -9,7 +9,9 @@ import { PropertyFilterDto } from './dto/property-filter.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
-import { Role, User } from '@prisma/client';
+import { ViewerGuard } from '../common/guards/viewer.guard';
+import { ViewerId } from '../common/decorators/viewer-id.decorator';
+import { Role } from '@prisma/client';
 
 @ApiTags('Properties')
 @Controller('properties')
@@ -32,10 +34,15 @@ export class PropertiesController {
   }
 
   @Get()
-  @ApiOperation({ summary: 'List commercial properties with filters & pagination (Public)' })
+  @UseGuards(ViewerGuard)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'List commercial properties with filters & pagination (Public)',
+    description: 'The token is optional: with it, listings of users I blocked are left out.',
+  })
   @ApiEnvelope(200, 'Paginated list', PropertyResponseDto, { paginated: true })
-  findAll(@Query() query: PropertyFilterDto, @CurrentUser() user?: User) {
-    return this.propertiesService.findAll(query, user?.role);
+  findAll(@Query() query: PropertyFilterDto, @ViewerId() viewerId?: string) {
+    return this.propertiesService.findAll(query, viewerId);
   }
 
   @Get(':id')

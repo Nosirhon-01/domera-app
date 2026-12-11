@@ -121,14 +121,23 @@ class EnvironmentVariables {
   @IsOptional()
   REVIEW_PASSWORD?: string;
 
+  @Matches(/^\d{6}$/, { message: 'REVIEW_CODE must be 6 digits' })
+  @IsOptional()
+  REVIEW_CODE?: string;
+
+  // Older name of REVIEW_CODE
   @Matches(/^\d{6}$/, { message: 'REVIEW_OTP_CODE must be 6 digits' })
   @IsOptional()
   REVIEW_OTP_CODE?: string;
 
-  // Role of the review account: AGENT (default) or USER
-  @IsIn(['USER', 'AGENT'])
+  // Telegram message to the admins about new reports (both are needed)
+  @IsString()
   @IsOptional()
-  REVIEW_ROLE?: string;
+  TELEGRAM_BOT_TOKEN?: string;
+
+  @IsString()
+  @IsOptional()
+  TELEGRAM_ADMIN_CHAT_ID?: string;
 
   @IsString()
   @IsOptional()
@@ -136,7 +145,7 @@ class EnvironmentVariables {
 }
 
 /** "KEY=" in .env means "not set" for these (an empty string would fail their number/enum checks). */
-const EMPTY_MEANS_UNSET = ['REVIEW_OTP_CODE', 'REVIEW_ROLE', 'OTP_DEV_MODE', 'OTP_EXPIRY_MINUTES', 'OTP_MAX_ATTEMPTS', 'SMS_MODE', 'ESKIZ_TEST_MESSAGE'];
+const EMPTY_MEANS_UNSET = ['REVIEW_CODE', 'REVIEW_OTP_CODE', 'OTP_DEV_MODE', 'OTP_EXPIRY_MINUTES', 'OTP_MAX_ATTEMPTS', 'SMS_MODE', 'ESKIZ_TEST_MESSAGE'];
 
 export function validate(rawConfig: Record<string, unknown>) {
   const config = { ...rawConfig };

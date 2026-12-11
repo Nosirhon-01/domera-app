@@ -10,6 +10,7 @@ describe('PropertiesService', () => {
     property: {
       create: jest.fn(),
       findMany: jest.fn(),
+      findFirst: jest.fn(),
       findUnique: jest.fn(),
       count: jest.fn(),
       update: jest.fn(),
@@ -38,14 +39,14 @@ describe('PropertiesService', () => {
   describe('findOne', () => {
     it('should return property if found', async () => {
       const mockProperty = { id: 'prop-1', title: 'Office Space', ownerId: 'user-1' };
-      mockPrismaService.property.findUnique.mockResolvedValue(mockProperty);
+      mockPrismaService.property.findFirst.mockResolvedValue(mockProperty);
 
       const result = await service.findOne('prop-1');
       expect(result).toEqual(mockProperty);
     });
 
     it('should throw NotFoundException if property not found', async () => {
-      mockPrismaService.property.findUnique.mockResolvedValue(null);
+      mockPrismaService.property.findFirst.mockResolvedValue(null);
       await expect(service.findOne('invalid-id')).rejects.toThrow(NotFoundException);
     });
   });

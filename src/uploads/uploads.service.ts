@@ -23,6 +23,11 @@ const IMAGE_TYPES: { mime: string[]; ext: string; matches: (b: Buffer) => boolea
   },
 ];
 
+/** '.jpg' / '.png' / '.webp' from the file content, or null. */
+export function detectImageExtension(content: Buffer): string | null {
+  return IMAGE_TYPES.find((t) => t.matches(content))?.ext ?? null;
+}
+
 @Injectable()
 export class UploadsService {
   constructor(

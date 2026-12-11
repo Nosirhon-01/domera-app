@@ -14,6 +14,9 @@ import { HealthModule } from './health/health.module';
 import { AgentsModule } from './agents/agents.module';
 import { ConversationsModule } from './conversations/conversations.module';
 import { NotificationsModule } from './notifications/notifications.module';
+import { ReportsModule } from './reports/reports.module';
+import { BlocksModule } from './blocks/blocks.module';
+import { AdminModule } from './admin/admin.module';
 
 function throttleTtlMs(value?: string): number {
   const n = Number(value);
@@ -48,6 +51,9 @@ function throttleTtlMs(value?: string): number {
     AgentsModule,
     ConversationsModule,
     NotificationsModule,
+    ReportsModule,
+    BlocksModule,
+    AdminModule,
   ],
 })
 export class AppModule {}

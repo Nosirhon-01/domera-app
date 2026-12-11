@@ -25,5 +25,5 @@ export class CreateUserDto {
   @ApiPropertyOptional({ enum: Role, default: Role.USER, description: 'User role' })
   @IsOptional()
   @IsEnum(Role)
-  role?: Role = Role.USER;
+  role?: Role; // no initializer: UpdateUserDto inherits it and would reset the role on PATCH
 }

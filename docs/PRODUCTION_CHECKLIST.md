@@ -1,7 +1,7 @@
 # DOMERA backend: production deploy checklist
 
 Telefon bilan ro'yxatdan o'tish 3 bosqichli (kod → tasdiqlash → parol). Kod Eskiz SMS orqali yuboriladi (`SMS_MODE=live`).
-Server: `162.35.179.239`, papka `/root/domera-app`, PM2 jarayoni `domera-api`, port `3000`, prefiks `/api`.
+Server: `162.35.39.56`, papka `/root/domera-app`, PM2 jarayoni `domera-api`, port `3000`, prefiks `/api`.
 
 > **Qoida:** parol, token, `.env` mazmuni hech qachon kodga, gitga, chatga yoki skrinshotga tushmasin.
 > Quyidagi `<...>` joylar faqat serverdagi `.env` ga yoziladi. Batafsil buyruqlar: [DEPLOYMENT.md](../DEPLOYMENT.md).
@@ -21,7 +21,7 @@ Belgilar: 🟢 faqat o'qiydi · 🟡 kod/jarayonni o'zgartiradi · 🔴 producti
 ## 1. VPS holati 🟢
 
 ```bash
-ssh root@162.35.179.239
+ssh root@162.35.39.56
 cd /root/domera-app
 git status --short && git log --oneline -1
 node -v                                   # v18.18+ (v20 tavsiya)
@@ -41,14 +41,14 @@ DNS provayderingiz panelida:
 
 | Turi | Nomi | Qiymati | TTL |
 |---|---|---|---|
-| A | `api` | `162.35.179.239` | 300 |
+| A | `api` | `162.35.39.56` | 300 |
 
 - [ ] AAAA (IPv6) yozuvi **yo'q** yoki to'g'ri IPv6 ga qaratilgan (noto'g'ri AAAA sertifikat olishni buzadi)
 - [ ] Domenda CAA yozuvi bo'lsa, unda `letsencrypt.org` ruxsat etilgan
 - [ ] Tarqalganini tekshirish 🟢:
 
 ```bash
-getent hosts api.domera.uz        # 162.35.179.239 chiqishi kerak
+getent hosts api.domera.uz        # 162.35.39.56 chiqishi kerak
 dig +short api.domera.uz AAAA     # bo'sh bo'lishi kerak
 ```
 
@@ -65,7 +65,7 @@ Caddy serverga to'g'ridan-to'g'ri o'rnatiladi (Docker emas). Buyruqlar [DEPLOYME
 - [ ] `curl -sI http://api.domera.uz/api/health` → `308` va HTTPS ga yo'naltiradi
 - [ ] Sertifikat avtomatik yangilanadi (Caddy o'zi qiladi, cron kerak emas)
 
-**Hozircha 3000-port ochiq qoladi.** Eski ilova versiyalari `http://162.35.179.239:3000` dan foydalanadi.
+**Hozircha 3000-port ochiq qoladi.** Eski ilova versiyalari `http://162.35.39.56:3000` dan foydalanadi.
 Uni yopish: 9-bo'lim.
 
 ## 4. Production `.env`
@@ -92,7 +92,8 @@ openssl rand -base64 48
 | `JWT_REFRESH_EXPIRES_IN` | `7d` | |
 | `TRUST_PROXY` | `true` | Caddy ortida: rate limit haqiqiy IP ni ko'radi |
 | `CORS_ORIGINS` | `https://domera.uz,...` | Faqat web sahifalar uchun. Mobil ilovaga kerak emas |
-| `SWAGGER_ENABLED` | `false` (tavsiya) | `/api/docs` ni yashiradi |
+| `SWAGGER_ENABLED` | `true` | `/api/docs` ilova jamoasiga kerak. `false` — yashiradi |
+| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_ADMIN_CHAT_ID` | `<bot tokeni>`, `<chat id>` | Yangi shikoyat haqida adminga xabar. Bot @BotFather da ochiladi, admin avval botga yozishi kerak |
 | `HOST` | **hozircha qo'shmang** | 9-bo'limda `127.0.0.1` bo'ladi |
 
 > ⚠️ Agar hozirgi JWT kalitlari `.env.example` dagi `..._change_in_prod` qiymatlari bo'lsa, ularni almashtirish **shart**.
@@ -133,40 +134,29 @@ OTP_MESSAGE_TEMPLATE="DOMERA: tasdiqlash kodingiz {code}"
   `request-code` **503** qaytaradi va yangi raqam bilan ro'yxatdan o'tib bo'lmaydi. Parol bilan login ishlaydi
 - Tekshirish: `npm run sms:check` (faqat login, SMS yo'q), `npm run sms:check -- --send +998XXXXXXXXX` (bitta SMS)
 - Xatolar: Eskiz rad etsa **502**, Eskiz ishlamasa yoki login xato bo'lsa **503**, +998 bo'lmagan raqam **400**. Bu holatlarda cooldown boshlanmaydi
-- Limitlar: kod `OTP_EXPIRY_MINUTES` (3) daqiqa, qayta so'rash 60 s dan keyin, raqamga soatiga 5 ta kod, kodga `OTP_MAX_ATTEMPTS` (5) urinish,
+- Limitlar: kod `OTP_EXPIRY_MINUTES` (5) daqiqa, qayta so'rash 60 s dan keyin, raqamga soatiga 5 ta kod, kodga `OTP_MAX_ATTEMPTS` (5) urinish,
   verification token 10 daqiqa va bir martalik
 
 ## 6. Review account (App Store / Google Play)
 
 Reviewer ilovaga oddiy foydalanuvchi kabi kiradi: **telefon → kod → Tasdiqlash**. SMS yuborilmaydi.
 
-Serverdagi `.env` (gitga yozilmaydi):
+Faqat serverdagi `.env` ga yoziladi (gitga, kodga, hujjatga **yozilmaydi**):
 
 ```
 REVIEW_NAME=App Review
-REVIEW_PHONE=+998900000000
-REVIEW_OTP_CODE=000000
-REVIEW_PASSWORD=123456
-REVIEW_ROLE=AGENT
+REVIEW_PHONE=<o'zingizga tegishli, admin/manager bo'lmagan raqam>
+REVIEW_CODE=<6 xonali, taxmin qilib bo'lmaydigan kod>
 ```
 
-- [ ] **Avval tekshiring**: bu raqam admin/manager/agent'ga tegishli emas (eski seed admin'ga `+998900000000` berardi):
-  `psql "${DATABASE_URL%%\?*}" -tAc "SELECT role FROM users WHERE phone IN ('+998900000000','998900000000')"`
-  Natija bo'sh, `USER` yoki `AGENT` bo'lishi kerak. `ADMIN` bo'lsa, admin raqamini o'zgartiring (🔴, avval zaxira):
-  `UPDATE users SET phone = NULL WHERE phone = '+998900000000' AND role = 'ADMIN';`
-  Aks holda server review kodini **o'chiradi** va logga xato yozadi
-- [ ] Server har ishga tushganda akkauntni yaratadi yoki parolini yangilaydi. Roli `REVIEW_ROLE` (standart `AGENT`), ismi `REVIEW_NAME`. `REVIEW_PASSWORD` bo'lmasa ham `REVIEW_PHONE` + `REVIEW_OTP_CODE` yetarli
-- [ ] Restartdan keyin logda `Review account created` yoki `Review account ready` chiqadi
-- [ ] `REVIEW_PHONE` uchun: SMS yo'q, cooldown/limit yo'q, kod har doim `REVIEW_OTP_CODE`. Eskiz test rejimida bo'lsa ham ishlaydi
-- [ ] **App Store Connect → App Review Information → Sign-in required** va **Play Console → App access** ga yozing:
-  ```
-  Phone: +998 90 000 00 00
-  Code: 000000
-  Enter the phone number, tap "Davom etish", enter 000000 and tap "Tasdiqlash". No SMS is sent for this number.
-  ```
-- ⚠️ `000000` oddiy kod: raqamni bilgan har kim bu AGENT akkauntga kira oladi (e'lon qo'shishi mumkin). Unda
-  maxfiy ma'lumot saqlamang. Review tugagach `REVIEW_OTP_CODE` ni o'chirib `pm2 restart domera-api --update-env` qilsangiz,
-  raqam oddiy SMS rejimiga o'tadi
+- [ ] Eski `REVIEW_OTP_CODE`, `REVIEW_ROLE`, `REVIEW_PASSWORD` qatorlarini o'chiring. Git tarixida turgan `000000` / `123456` ni ishlatmang
+- [ ] Raqam admin yoki manager'ga tegishli emas (aks holda server review kodini o'chiradi va logga xato yozadi):
+  `psql "${DATABASE_URL%%\?*}" -tAc "SELECT role FROM users WHERE phone = '<raqam>'"`
+- [ ] Restartdan keyin logda `Review account created` yoki `Review account ready` chiqadi. Roli doim `USER`
+- [ ] Limitlar (60 s, soatiga 5 ta, 5 ta xato) unga ham amal qiladi
+- [ ] 1–2 ta e'loni bor: 11-bo'limdagi faylda `ownerPhone` = review raqami
+- [ ] Suhbati bor: `npm run review:chat -- +998XXXXXXXXX` (ilovaga kirgan jamoa a'zosining raqami)
+- [ ] Raqam va kod **App Store Connect → App Review Information** va **Play Console → App access** ga kiritilgan
 
 ## 7. Database migration
 
@@ -184,7 +174,7 @@ Checklist:
 
 - [ ] 🟢 Zaxira nusxa olindi va tekshirildi (DEPLOYMENT.md §2: `pg_dump -Fc` + `pg_restore --list`)
 - [ ] 🟡 `git pull --ff-only origin main && npm ci && npx prisma generate && npm run build && ls -l dist/main.js`
-- [ ] 🟢 `npx prisma migrate status`: faqat `20261109120000_registration_challenges_drop_otp_codes` (va hali qo'llanmagan bo'lsa `20261107120000_add_otp_codes`) kutilayotgan bo'lishi kerak (yoki birinchi deployda §5 dagi ro'yxat)
+- [ ] 🟢 `npx prisma migrate status`: hali qo'llanmagan migratsiyalar ro'yxati, oxirgisi `20261211120000_reports_blocks_moderation` (yoki birinchi deployda §5 dagi ro'yxat)
 - [ ] 🔴 `npx prisma migrate deploy`
 - [ ] 🟢 `npx prisma migrate status` → `Database schema is up to date`
 - [ ] 🟢 `psql "${DATABASE_URL%%\?*}" -c '\d registration_challenges'` → jadval mavjud, `otp_codes` yo'q
@@ -208,7 +198,7 @@ Yangi migratsiya `otp_codes` jadvalini o'chiradi (unda faqat 2 daqiqalik login k
 
 ```
 POST /auth/register/request-code { "phone": "+998901234567" }
-  200 → data: { phone, expiresIn: 180, retryAfter: 60, delivery: "sms", devCode? }   devCode faqat OTP_DEV_MODE=true da
+  200 → data: { phone, expiresIn: 300, retryAfter: 60, delivery: "sms", devCode? }   devCode faqat OTP_DEV_MODE=true da
   400 → raqam noto'g'ri yoki +998 emas, 409 → raqam allaqachon ro'yxatdan o'tgan, 429 → kutish kerak (retryAfter),
   502/503 → SMS yuborilmadi, keyinroq qayta urinish mumkin (cooldown boshlanmaydi)
 POST /auth/register/verify-code  { "phone": "+998901234567", "code": "123456" }
@@ -227,11 +217,11 @@ POST /auth/register/complete     { "verificationToken": "...", "password": "Secr
 
 ```
 POST /auth/otp/send    { "phone": "+998901234567" }
-  200 → data: { phone, expiresIn: 180, retryAfter: 60, delivery, devCode? }
+  200 → data: { phone, expiresIn: 300, retryAfter: 60, delivery, devCode? }
   400 / 429 / 502 / 503 — request-code bilan bir xil
 POST /auth/otp/verify  { "phone": "+998901234567", "code": "123456" }
   200 → data: { user, accessToken, refreshToken, isNewUser, needsName }
-  400 → kod noto'g'ri / eskirgan / ishlatilgan / urinishlar tugagan, 401 → akkaunt bloklangan
+  400 → kod noto'g'ri / eskirgan / ishlatilgan, 429 → 5 marta xato kiritildi, 403 → akkaunt bloklangan
 ```
 
 - [ ] "Tasdiqlash" → `/auth/otp/verify`. `needsName: true` bo'lsa **"Ism familiya"** ekrani →
@@ -260,12 +250,12 @@ Restart: `pm2 restart domera-api --update-env` (yoki DEPLOYMENT.md §7).
 - [ ] `pm2 status domera-api` → `online`, restartlar soni oshmayapti
 - [ ] `pm2 logs domera-api --lines 80 --nostream`: xato yo'q, `Review account ...` qatori bor, `[SECURITY WARNING]` yo'q
 - [ ] `curl -s https://api.domera.uz/api/health` → `ok`, database `UP`
-- [ ] `curl -s http://162.35.179.239:3000/api/health` → hali ishlaydi (eski ilovalar uchun)
+- [ ] `curl -s http://162.35.39.56:3000/api/health` → hali ishlaydi (eski ilovalar uchun)
 - [ ] Ma'lumotlar soni deploydan oldingisi bilan bir xil (DEPLOYMENT.md §8)
 
 **Funksiyalar** (parolni `read -s` bilan kiriting, terminal tarixiga tushmasin)
 
-- [ ] Review: `+998900000000` → `/auth/otp/send` → 200, SMS yo'q; `/auth/otp/verify` kod `000000` → token, `role: AGENT`
+- [ ] Review raqami → `/auth/otp/send` → 200, SMS yo'q; `/auth/otp/verify` `REVIEW_CODE` bilan → token, `role: USER`
 - [ ] O'z raqamingiz bilan `POST /api/auth/register/request-code` → 200, `delivery: "sms"`, javobda `devCode` **yo'q**, SMS 10–30 soniyada keladi va kod `verify-code` da ishlaydi
 - [ ] 60 soniya ichida qayta so'rash → 429
 - [ ] Oddiy USER token bilan `POST /api/properties` → 201, keyin shu e'lonni o'chirish
@@ -282,7 +272,7 @@ Restart: `pm2 restart domera-api --update-env` (yoki DEPLOYMENT.md §7).
 
 - [ ] `.env` ga `HOST=127.0.0.1` qo'shilib, `pm2 restart domera-api --update-env`
 - [ ] `ss -ltnp | grep 3000` → faqat `127.0.0.1:3000`
-- [ ] Tashqaridan `curl -m 5 http://162.35.179.239:3000/api/health` → ulanmaydi
+- [ ] Tashqaridan `curl -m 5 http://162.35.39.56:3000/api/health` → ulanmaydi
 - [ ] HTTPS hamon ishlaydi
 - [ ] Ilovada server minimal versiyasini majburlash bo'lsa, eski versiyalarni yangilashga undang
 
@@ -291,3 +281,22 @@ Restart: `pm2 restart domera-api --update-env` (yoki DEPLOYMENT.md §7).
 - **Kod:** DEPLOYMENT.md §9 (oldingi commitga `git checkout`, build, PM2 restart). eski kod `otp_codes` jadvalini kutadi: kerak bo'lsa `20261107120000_add_otp_codes` dagi SQL ni qayta ishga tushiring (`IF NOT EXISTS`)
 - **Caddy:** `systemctl stop caddy`. Ilova `:3000` da HTTP orqali ishlashda davom etadi (agar `HOST=127.0.0.1` hali qo'yilmagan bo'lsa)
 - **Baza:** odatda kerak emas. `registration_challenges` jadvali qolishi zarar qilmaydi
+
+## 11. Haqiqiy e'lonlar
+
+Kamida 15–20 ta: sotuv ham, ijara ham, har xil turda, har birida 2–3 ta rasm. Faqat egasi rozi bo'lgan va rasmlariga huquq bor e'lonlar.
+
+- [ ] `listings/listings.json` tayyorlang (namuna: [listings.example.json](listings.example.json)), rasmlar `listings/photos/` da. Bu papka gitga tushmaydi, serverga `scp` bilan ko'chiriladi
+- [ ] 🟢 Tekshirish: `npm run listings:import -- listings/listings.json`
+- [ ] 🔴 Kiritish: `npm run listings:import -- listings/listings.json --apply`. Qayta ishga tushirilsa, mavjudlari o'tkazib yuboriladi
+
+## 12. Shikoyatlar (admin)
+
+Har bir yangi shikoyat 24 soat ichida ko'rib chiqiladi. ADMIN yoki MANAGER tokeni bilan (Swagger: `/api/docs` → Admin):
+
+| So'rov | Body | Nima qiladi |
+|---|---|---|
+| `GET /api/admin/reports?status=NEW` | — | Shikoyatlar ro'yxati |
+| `PATCH /api/admin/reports/{id}` | `{ "status": "RESOLVED" }` yoki `REJECTED` | Holatini o'zgartirish |
+| `PATCH /api/admin/properties/{id}/hidden` | `{ "hidden": true }` | E'lonni yashirish (`false` — qaytarish) |
+| `PATCH /api/admin/users/{id}/blocked` | `{ "blocked": true }` | Akkauntni bloklash (`false` — ochish) |

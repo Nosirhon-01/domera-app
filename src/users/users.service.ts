@@ -121,6 +121,12 @@ export class UsersService {
       data: updateUserDto,
     });
 
+    if (updateUserDto.isActive === false) {
+      // Blocked: end every session and stop push notifications (access tokens are refused by JwtStrategy)
+      await this.prisma.refreshToken.updateMany({ where: { userId: id, isRevoked: false }, data: { isRevoked: true } });
+      await this.prisma.deviceToken.deleteMany({ where: { userId: id } });
+    }
+
     const { password: _, ...result } = updatedUser;
     return result;
   }

@@ -10,12 +10,15 @@ import { CreateConversationDto } from './dto/create-conversation.dto';
 import { SendMessageDto } from './dto/send-message.dto';
 import { PaginationQueryDto } from './dto/pagination-query.dto';
 import { Prisma } from '@prisma/client';
+import { BlocksService } from '../blocks/blocks.service';
+import { displayName, publicUser, withPublicUser } from '../common/utils/public-user';
 
 @Injectable()
 export class ConversationsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly notificationsService: NotificationsService,
+    private readonly blocksService: BlocksService,
   ) {}
 
   /**
@@ -36,6 +39,8 @@ export class ConversationsService {
     if (!otherUser || !otherUser.isActive) {
       throw new NotFoundException(`User with ID '${participantId}' not found`);
     }
+
+    await this.blocksService.assertCanMessage(currentUserId, [participantId]);
 
     // Serialize create-or-get per user pair: without the lock, two concurrent requests
     // (double tap, retry) could both see "no conversation" and create duplicates.
@@ -103,7 +108,11 @@ export class ConversationsService {
     const skip = (page - 1) * limit;
 
     const conversationWhere: Prisma.ConversationWhereInput = {
-      participants: { some: { userId: currentUserId } },
+      participants: {
+        some: { userId: currentUserId },
+        // Conversations with people I blocked are left out
+        none: { user: { blocksReceived: { some: { blockerId: currentUserId } } } },
+      },
     };
 
     const [total, conversations] = await Promise.all([
@@ -209,7 +218,7 @@ export class ConversationsService {
     ]);
 
     return {
-      items: messages,
+      items: messages.map((m) => withPublicUser(m, 'sender')),
       meta: {
         page,
         limit,
@@ -236,6 +245,9 @@ export class ConversationsService {
       throw new BadRequestException('Message content cannot be empty or whitespace only');
     }
 
+    const recipientIds = conversation.participants.map((p) => p.userId).filter((id) => id !== currentUserId);
+    await this.blocksService.assertCanMessage(currentUserId, recipientIds);
+
     const message = await this.prisma.message.create({
       data: {
         conversationId,
@@ -261,11 +273,8 @@ export class ConversationsService {
     });
 
     // Push to the other participant(s) — fire and forget, never blocks sending
-    const recipientIds = conversation.participants
-      .map((p) => p.userId)
-      .filter((id) => id !== currentUserId);
     void this.notificationsService.sendToUsers(recipientIds, {
-      title: message.sender.name,
+      title: displayName(message.sender.name),
       body: trimmed.length > 200 ? `${trimmed.slice(0, 197)}...` : trimmed,
       data: {
         type: 'new_message',
@@ -275,7 +284,7 @@ export class ConversationsService {
       },
     });
 
-    return message;
+    return withPublicUser(message, 'sender');
   }
 
   /**
@@ -316,7 +325,7 @@ export class ConversationsService {
       data: { readAt: new Date() },
     });
 
-    return this.prisma.message.findUnique({
+    const updated = await this.prisma.message.findUnique({
       where: { id: messageId },
       include: {
         sender: {
@@ -324,6 +333,7 @@ export class ConversationsService {
         },
       },
     });
+    return withPublicUser(updated, 'sender');
   }
 
   // ─── Private helpers ──────────────────────────────────────────────────────
@@ -381,15 +391,15 @@ export class ConversationsService {
   private formatConversation(conversation: any, currentUserId: string, unreadCount = 0) {
     const otherParticipants = conversation.participants
       .filter((p: any) => p.userId !== currentUserId)
-      .map((p: any) => p.user);
+      .map((p: any) => publicUser(p.user));
 
-    const lastMessage = conversation.messages?.[0] || null;
+    const lastMessage: any = withPublicUser(conversation.messages?.[0] || null, 'sender');
 
     return {
       id: conversation.id,
       createdAt: conversation.createdAt,
       updatedAt: conversation.updatedAt,
-      participants: conversation.participants.map((p: any) => p.user),
+      participants: conversation.participants.map((p: any) => publicUser(p.user)),
       otherParticipants,
       lastMessage,
       unreadCount,

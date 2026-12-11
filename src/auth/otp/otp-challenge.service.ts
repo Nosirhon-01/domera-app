@@ -12,11 +12,11 @@ import { normalizePhone } from '../../common/utils/phone';
 import { SmsService, UZ_PHONE } from '../sms/sms.service';
 import { generateOtpCode, hashOtpCode, hexEqual } from '../registration/otp-crypto';
 
-export const DEFAULT_OTP_EXPIRY_MINUTES = 3;
+export const DEFAULT_OTP_EXPIRY_MINUTES = 5;
 export const DEFAULT_OTP_MAX_ATTEMPTS = 5;
 export const RESEND_COOLDOWN_SECONDS = 60;
 export const MAX_CODES_PER_HOUR = 5;
-/** Name given to accounts created without one; the app asks for the real name (needsName). */
+/** Name given to accounts registered with a password but without a name (POST /auth/register/complete). */
 export const DEFAULT_USER_NAME = 'Foydalanuvchi';
 const KEEP_RECORDS_MS = 24 * 3600_000;
 
@@ -76,7 +76,7 @@ export class OtpChallengeService {
 
   /**
    * Creates a new code for the phone and delivers it.
-   * fixedCode (App Store / Play review number only): that code is used, no SMS is sent and no limits apply.
+   * fixedCode (App Store / Play review number only): that code is used and no SMS is sent. Limits still apply.
    */
   async issue(phone: string, purpose: OtpPurpose, fixedCode?: string): Promise<IssuedCode> {
     const smsMode = this.sms.mode;
@@ -100,7 +100,7 @@ export class OtpChallengeService {
       // Serialize requests for the same phone so parallel calls cannot bypass the limits
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'otp:' + phone}))`;
       const now = Date.now();
-      if (!fixedCode) await this.enforceLimits(tx, phone, now);
+      await this.enforceLimits(tx, phone, now);
 
       await tx.registrationChallenge.deleteMany({ where: { createdAt: { lt: new Date(now - KEEP_RECORDS_MS) } } });
       return tx.registrationChallenge.create({
@@ -142,7 +142,8 @@ export class OtpChallengeService {
 
   /**
    * Checks the newest open code of this purpose. On success the challenge is updated with
-   * `onSuccess` atomically (only one request can win). Throws 400 otherwise.
+   * `onSuccess` atomically (only one request can win). Throws 400 for a wrong/expired code;
+   * after too many wrong attempts 429 for login (the app contract) and 400 for registration.
    */
   async check(
     phone: string,
@@ -155,6 +156,11 @@ export class OtpChallengeService {
       where: { phone, purpose, consumedAt: null, verifiedAt: null, expiresAt: { gt: new Date() } },
       orderBy: { createdAt: 'desc' },
     });
+    const tooManyAttempts = () =>
+      new HttpException(
+        'Too many wrong attempts. Request a new code',
+        purpose === 'login' ? HttpStatus.TOO_MANY_REQUESTS : HttpStatus.BAD_REQUEST,
+      );
     if (!challenge) {
       throw new BadRequestException('Code expired or not requested. Request a new code');
     }
@@ -165,13 +171,13 @@ export class OtpChallengeService {
       data: { attempts: { increment: 1 } },
     });
     if (counted.count === 0) {
-      throw new BadRequestException('Too many wrong attempts. Request a new code');
+      throw tooManyAttempts();
     }
 
     if (!hexEqual(challenge.codeHash, this.hashCode(phone, code))) {
       const attemptsLeft = Math.max(0, maxAttempts - challenge.attempts - 1);
       if (attemptsLeft === 0) {
-        throw new BadRequestException('Too many wrong attempts. Request a new code');
+        throw tooManyAttempts();
       }
       throw new BadRequestException(`Invalid code. Attempts left: ${attemptsLeft}`);
     }

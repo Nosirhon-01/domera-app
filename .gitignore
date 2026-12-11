@@ -29,6 +29,9 @@ lerna-debug.log*
 /uploads/*
 !/uploads/.gitkeep
 
+# Real listings to import (sellers' phone numbers and photos)
+/listings/
+
 # Coverage
 /coverage
 

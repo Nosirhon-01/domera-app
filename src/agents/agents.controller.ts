@@ -1,7 +1,9 @@
-import { Controller, Get, Param, Query } from '@nestjs/common';
-import { ApiTags, ApiOperation, ApiResponse, ApiQuery, ApiParam } from '@nestjs/swagger';
+import { Controller, Get, Param, Query, UseGuards } from '@nestjs/common';
+import { ApiTags, ApiOperation, ApiResponse, ApiQuery, ApiParam, ApiBearerAuth } from '@nestjs/swagger';
 import { AgentsService } from './agents.service';
 import { AgentsQueryDto } from './dto/agents-query.dto';
+import { ViewerGuard } from '../common/guards/viewer.guard';
+import { ViewerId } from '../common/decorators/viewer-id.decorator';
 
 @ApiTags('Agents')
 @Controller('agents')
@@ -9,10 +11,13 @@ export class AgentsController {
   constructor(private readonly agentsService: AgentsService) {}
 
   @Get()
+  @UseGuards(ViewerGuard)
+  @ApiBearerAuth()
   @ApiOperation({
     summary: 'List all active agents/sellers (Public)',
     description:
-      'Returns a paginated list of active agents. No authentication required. Sensitive fields (password, tokens) are never exposed.',
+      'Returns a paginated list of agents and of users with at least one active listing. ' +
+      'No authentication required; with a token, users I blocked are left out. Sensitive fields (password, tokens) are never exposed.',
   })
   @ApiQuery({ name: 'page', required: false, type: Number, description: 'Page number (default: 1)' })
   @ApiQuery({ name: 'limit', required: false, type: Number, description: 'Items per page (default: 20, max: 100)' })
@@ -42,8 +47,8 @@ export class AgentsController {
       },
     },
   })
-  findAll(@Query() query: AgentsQueryDto) {
-    return this.agentsService.findAll(query);
+  findAll(@Query() query: AgentsQueryDto, @ViewerId() viewerId?: string) {
+    return this.agentsService.findAll(query, viewerId);
   }
 
   @Get(':id')
