@@ -3,6 +3,12 @@
 Telefon bilan ro'yxatdan o'tish 3 bosqichli (kod → tasdiqlash → parol). Kod Eskiz SMS orqali yuboriladi (`SMS_MODE=live`).
 Server: `162.35.39.56`, papka `/root/domera-app`, PM2 jarayoni `domera-api`, port `3000`, prefiks `/api`.
 
+> **Hozirgi server (2026-12-11):** PM2 emas, **Docker Compose**, papka `/opt/domera` (git emas, kod arxiv qilib ko'chiriladi).
+> Sozlamalar: `/opt/domera/.env` (konteynerga `env_file` orqali o'tadi), keyin `docker compose up -d backend`.
+> Skriptlar: `docker compose exec backend npm run ...`. Rasm fayllari avval `docker compose cp listings backend:/app/listings` bilan ko'chiriladi.
+> HTTPS: `.env` ga `DOMAIN=...`, override'da `TRUST_PROXY: "true"`, so'ng `docker compose --profile https up -d`.
+> Quyidagi PM2 buyruqlari eski server uchun; tartib va tekshiruvlar o'sha-o'sha.
+
 > **Qoida:** parol, token, `.env` mazmuni hech qachon kodga, gitga, chatga yoki skrinshotga tushmasin.
 > Quyidagi `<...>` joylar faqat serverdagi `.env` ga yoziladi. Batafsil buyruqlar: [DEPLOYMENT.md](../DEPLOYMENT.md).
 
